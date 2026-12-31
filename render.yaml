@@ -3,7 +3,7 @@ services:
     name: nutritrack-backend
     runtime: docker
     plan: free
-    region: singapore
+    region: ohio
     rootDir: backend
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/v1/health
