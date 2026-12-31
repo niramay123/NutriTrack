@@ -1,0 +1,55 @@
+# Secrets & local environment files (NEVER commit)
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+
+# Android signing keys & credentials (NEVER commit)
+mobile/android/key.properties
+*.jks
+*.keystore
+*.p12
+
+# Source spreadsheets / real field data (NEVER commit to Git)
+docs/source-data/*.xlsx
+docs/source-data/*.xls
+docs/source-data/*.csv
+*.xlsx
+*.xls
+
+# Local docs containing example child names from source workbook
+# (kept locally; remove these ignores only after redacting or making repo private)
+docs/DATABASE_DESIGN.md
+docs/DUPLICATE_MATCHING_DESIGN.md
+docs/KNOWN_ISSUES.md
+docs/PILOT_PLAN.md
+
+# Local databases
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Build artifacts & dependencies
+backend/target/
+mobile/build/
+mobile/.dart_tool/
+mobile/.flutter-plugins-dependencies
+mobile/coverage/
+*.apk
+*.aab
+*.ipa
+*.class
+*.jar
+*.log
+
+# IDE & OS clutter
+.idea/
+*.iml
+*.ipr
+*.iws
+.DS_Store
+Thumbs.db

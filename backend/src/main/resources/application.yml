@@ -1,0 +1,56 @@
+spring:
+  application:
+    name: nutritrack-backend
+  datasource:
+    url: ${NUTRITRACK_DB_URL:jdbc:postgresql://localhost:5432/nutritrack}
+    username: ${NUTRITRACK_DB_USER:nutritrack}
+    password: ${NUTRITRACK_DB_PASSWORD:}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  jmx:
+    enabled: false
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 25MB
+
+server:
+  port: ${PORT:${SERVER_PORT:8080}}
+  tomcat:
+    threads:
+      max: ${SERVER_TOMCAT_MAX_THREADS:25}
+      min-spare: ${SERVER_TOMCAT_MIN_SPARE_THREADS:4}
+  error:
+    include-message: never
+    include-stacktrace: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+springdoc:
+  api-docs:
+    enabled: ${NUTRITRACK_OPENAPI_ENABLED:false}
+  swagger-ui:
+    enabled: ${NUTRITRACK_OPENAPI_ENABLED:false}
+
+nutritrack:
+  security:
+    jwt-secret: ${NUTRITRACK_JWT_SECRET:}
+    access-token-minutes: ${NUTRITRACK_JWT_ACCESS_MINUTES:15}
+    refresh-token-days: ${NUTRITRACK_JWT_REFRESH_DAYS:14}
+    cors-origins: ${NUTRITRACK_CORS_ORIGINS:}
+    bootstrap-admin-staff-id: ${NUTRITRACK_BOOTSTRAP_ADMIN_STAFF_ID:}
+    bootstrap-admin-password: ${NUTRITRACK_BOOTSTRAP_ADMIN_PASSWORD:}
+    bootstrap-admin-name: ${NUTRITRACK_BOOTSTRAP_ADMIN_NAME:System Administrator}

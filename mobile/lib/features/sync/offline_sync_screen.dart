@@ -1,0 +1,259 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../app/theme/app_colors.dart';
+import '../../app/theme/app_theme.dart';
+import '../../app/theme/app_typography.dart';
+import '../../core/utils/date_age_utils.dart';
+import '../../core/widgets/nt_buttons.dart';
+import '../../core/widgets/nt_cards.dart';
+import '../../core/widgets/nt_states.dart';
+import '../../core/widgets/nt_svg_icon.dart';
+import '../../core/widgets/nt_top_bar.dart';
+import '../../shared/state/app_providers.dart';
+
+/// Figma frame `14 · Offline and sync` (node 2:294) — backed by real SQLite
+/// `sync_queue` with live pending/failed/conflict counts & manual retry.
+class OfflineSyncScreen extends ConsumerStatefulWidget {
+  const OfflineSyncScreen({super.key});
+
+  @override
+  ConsumerState<OfflineSyncScreen> createState() => _OfflineSyncScreenState();
+}
+
+class _OfflineSyncScreenState extends ConsumerState<OfflineSyncScreen> {
+  bool _syncing = false;
+
+  Future<void> _retrySync() async {
+    setState(() => _syncing = true);
+    try {
+      final res =
+          await ref.read(syncEngineProvider).runSync(forceRetryFailed: true);
+      ref.read(registryRevisionProvider.notifier).bump();
+      if (!mounted) return;
+      final msg = res.authExpired
+          ? 'Session expired. Sign in again to sync.'
+          : (res.failed > 0
+              ? 'Queued locally (${res.failed} waiting — server connects in Phase 9).'
+              : 'Synced ${res.pushedSynced} record(s).');
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final snapshotAsync = ref.watch(syncStatusProvider);
+    final isOnline = ref.watch(connectivityStatusProvider).value ?? false;
+
+    return Scaffold(
+      appBar: NtBackAppBar(
+        title: 'Offline & sync',
+        onBack: () => context.pop(),
+      ),
+      body: snapshotAsync.when(
+        loading: () => const NtLoadingState(message: 'Loading sync queue…'),
+        error: (_, _) => const NtErrorState(
+          title: 'Could not read queue',
+          message: 'Unable to load local sync status.',
+        ),
+        data: (snap) => SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.screenX,
+            8,
+            AppSpacing.screenX,
+            24,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const NtEyebrow('DEVICE STATUS'),
+              const SizedBox(height: 6),
+              const Text('Work offline', style: AppTypography.displayTitle),
+              const SizedBox(height: 6),
+              const Text(
+                'Your screenings stay on this device until they can sync.',
+                style: AppTypography.body,
+              ),
+              const SizedBox(height: 16),
+              NtTintCard(
+                color: isOnline ? AppColors.primaryContainer : AppColors.mamBg,
+                padding: const EdgeInsets.all(15),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: (isOnline
+                                    ? AppColors.heroBadgeBg
+                                    : AppColors.heroMamText)
+                                .withValues(alpha: 0.55),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          alignment: Alignment.center,
+                          child: Icon(
+                            isOnline
+                                ? Icons.wifi_rounded
+                                : Icons.wifi_off_rounded,
+                            size: 19,
+                            color: isOnline
+                                ? AppColors.primary
+                                : AppColors.mamText,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          isOnline ? 'Online' : 'Offline',
+                          style: AppTypography.sectionTitle.copyWith(
+                            color: isOnline
+                                ? AppColors.primary
+                                : AppColors.mamText,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      '${snap.pendingCount} pending · ${snap.failedCount} failed · ${snap.conflictCount} conflicts · ${snap.syncedCount} synced',
+                      style: AppTypography.helper.copyWith(
+                        color: isOnline ? AppColors.primary : AppColors.mamText,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              NtPrimaryButton(
+                label: _syncing ? 'Syncing…' : 'Retry sync',
+                onPressed: _syncing ? null : _retrySync,
+              ),
+              const SizedBox(height: 18),
+              const Text(
+                'Pending synchronisation',
+                style: AppTypography.sectionTitle,
+              ),
+              const SizedBox(height: 10),
+              if (snap.items.isEmpty)
+                const NtEmptyState(
+                  title: 'Queue is empty',
+                  message: 'All saved screenings have been synced.',
+                )
+              else
+                NtCard(
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    children: [
+                      for (int i = 0; i < snap.items.length; i++) ...[
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 14,
+                          ),
+                          child: Row(
+                            children: [
+                              const NtIconTile(
+                                size: 38,
+                                radius: AppRadii.iconTile,
+                                child: NtSvgIcon(NtAssets.sync, size: 18),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${snap.items[i].entityType} · ${snap.items[i].operationType}',
+                                      style: AppTypography.cardTitle,
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${snap.items[i].syncState} · ${snap.items[i].lastErrorSummary ?? formatDisplayDate(snap.items[i].createdAt)}',
+                                      style: AppTypography.caption,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (i != snap.items.length - 1)
+                          const Divider(indent: 14, endIndent: 14),
+                      ],
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 14),
+              NtTintCard(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(
+                          Icons.check_rounded,
+                          size: 18,
+                          color: AppColors.primary,
+                        ),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Successfully synchronised',
+                            style: AppTypography.bodyBold,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      snap.lastSuccessfulSyncAt == null
+                          ? 'Last sync: Not synced yet (server connects in Phase 9)'
+                          : 'Last sync: ${formatDisplayDate(snap.lastSuccessfulSyncAt)}',
+                      style: AppTypography.caption,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              NtMutedCard(
+                onTap: () => context.push('/sync/online'),
+                child: const Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.cloud_done_outlined,
+                          size: 18,
+                          color: AppColors.primaryAccent,
+                        ),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'See the online sync state',
+                            style: AppTypography.bodyBold,
+                          ),
+                        ),
+                      ],
+                    ),
+                    SizedBox(height: 4),
+                    Text(
+                      'Uploads resume automatically when a connection is available.',
+                      style: AppTypography.caption,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,6 @@
+# Copy to mobile/android/key.properties on the release build machine only.
+# NEVER commit real keystore files or passwords.
+storePassword=CHANGE_ME
+keyPassword=CHANGE_ME
+keyAlias=nutritrack-upload
+storeFile=C:/secure-keys/nutritrack-upload.jks

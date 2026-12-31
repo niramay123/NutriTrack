@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: nutritrack-postgres
+    environment:
+      POSTGRES_DB: ${NUTRITRACK_DB_NAME:-nutritrack}
+      POSTGRES_USER: ${NUTRITRACK_DB_USER:-nutritrack}
+      POSTGRES_PASSWORD: ${NUTRITRACK_DB_PASSWORD:?Set NUTRITRACK_DB_PASSWORD in .env}
+    ports:
+      - "${NUTRITRACK_DB_PORT:-5433}:5432"
+    volumes:
+      - nutritrack_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${NUTRITRACK_DB_USER:-nutritrack} -d ${NUTRITRACK_DB_NAME:-nutritrack}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  nutritrack_pgdata:
