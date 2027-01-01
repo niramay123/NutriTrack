@@ -320,19 +320,27 @@ class _DuplicateReviewScreenState extends ConsumerState<DuplicateReviewScreen> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      await ref.read(duplicateReviewServiceProvider).resolveCandidate(
-            candidateId: item.candidate.id,
-            decision: decision,
-          );
+      final result =
+          await ref.read(duplicateReviewServiceProvider).resolveCandidate(
+                candidateId: item.candidate.id,
+                decision: decision,
+              );
       _selectedIds.remove(item.candidate.id);
+      _selectedIds.removeAll(result.dismissedSiblingIds);
       ref.read(registryRevisionProvider.notifier).bump();
       if (!mounted) return;
-      final msg = switch (decision) {
-        DuplicateDecisionType.sameChild =>
-          'Added to ${item.targetChild.permanentChildId} as follow-up.',
-        DuplicateDecisionType.differentChildren =>
+      final msg = switch (result.outcome) {
+        DuplicateResolutionOutcome.linkedAsFollowUp =>
+          result.dismissedSiblingIds.isEmpty
+              ? 'Added to ${item.targetChild.permanentChildId} as follow-up.'
+              : 'Added to ${item.targetChild.permanentChildId} as follow-up (${result.dismissedSiblingIds.length} other match cleared).',
+        DuplicateResolutionOutcome.createdNewChild =>
           'Kept as separate child with its own permanent ID.',
-        DuplicateDecisionType.reviewLater => 'Saved for later review.',
+        DuplicateResolutionOutcome.dismissedWaitingOthers =>
+          'Marked different from ${item.targetChild.displayName}. ${result.remainingSiblingCount} other match(es) remaining for this row.',
+        DuplicateResolutionOutcome.dismissedAlreadyLinked =>
+          'Marked different (row already has a saved screening).',
+        DuplicateResolutionOutcome.savedForLater => 'Saved for later review.',
       };
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     } catch (e) {

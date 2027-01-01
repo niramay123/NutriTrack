@@ -29,6 +29,26 @@ class DuplicateCandidateDetail {
   final List<String> reasons;
 }
 
+enum DuplicateResolutionOutcome {
+  linkedAsFollowUp,
+  createdNewChild,
+  dismissedWaitingOthers,
+  dismissedAlreadyLinked,
+  savedForLater,
+}
+
+class DuplicateResolutionResult {
+  const DuplicateResolutionResult({
+    required this.outcome,
+    this.dismissedSiblingIds = const [],
+    this.remainingSiblingCount = 0,
+  });
+
+  final DuplicateResolutionOutcome outcome;
+  final List<String> dismissedSiblingIds;
+  final int remainingSiblingCount;
+}
+
 class ChildMergePreview {
   const ChildMergePreview({
     required this.sourceChild,
@@ -120,14 +140,21 @@ class DuplicateReviewService {
   /// Resolves a duplicate candidate with explicit human confirmation.
   /// Never overwrites prior screenings; attaches new Visit 2 follow-up rows
   /// to the SAME `child_id` (using month-only precision per ADR-012 when needed).
-  Future<void> resolveCandidate({
+  ///
+  /// When a single incoming Excel row produced multiple candidate cards:
+  /// - Choosing `SAME_CHILD` links the row once and auto-dismisses sibling
+  ///   pending/review-later cards so the row can never be linked twice.
+  /// - Choosing `DIFFERENT_CHILDREN` registers a new child only after all
+  ///   other pending candidates for that row are rejected (and never throws
+  ///   a UNIQUE constraint error if the row already has a saved screening).
+  Future<DuplicateResolutionResult> resolveCandidate({
     required String candidateId,
     required DuplicateDecisionType decision,
     String? notes,
     String? actorUserId,
     String? actorRole,
   }) async {
-    await db.transaction(() async {
+    return db.transaction(() async {
       final cand = await (db.select(db.duplicateMatchCandidates)
             ..where((c) => c.id.equals(candidateId)))
           .getSingleOrNull();
@@ -157,9 +184,27 @@ class DuplicateReviewService {
         );
       }
 
+      final siblingCandidates = srcRow == null
+          ? const <DuplicateMatchCandidate>[]
+          : await (db.select(db.duplicateMatchCandidates)
+                ..where((c) =>
+                    c.importRowId.equals(srcRow!.id) &
+                    c.id.isNotValue(candidateId) &
+                    (c.status.equals(DuplicateCandidateStatus.pending.code) |
+                        c.status
+                            .equals(DuplicateCandidateStatus.reviewLater.code))))
+              .get();
+
       await (db.update(db.duplicateMatchCandidates)
             ..where((c) => c.id.equals(candidateId)))
           .write(DuplicateMatchCandidatesCompanion(status: Value(newStatus.code)));
+
+      final decisionNotes = (decision == DuplicateDecisionType.differentChildren &&
+              srcRow != null &&
+              srcRow.linkedScreeningId != null &&
+              (notes == null || notes.trim().isEmpty))
+          ? 'Marked different (incoming row already linked to a saved screening).'
+          : notes;
 
       await db.into(db.duplicateReviewDecisions).insertOnConflictUpdate(
             DuplicateReviewDecisionsCompanion.insert(
@@ -170,11 +215,22 @@ class DuplicateReviewService {
                 'candidateChildId': cand.candidateChildId,
                 'rowFingerprint': srcRow?.rowFingerprint,
               }),
-              notes: Value(notes),
+              notes: Value(decisionNotes),
               decidedBy: Value(actorUserId),
               decidedAt: now,
             ),
           );
+
+      var outcome = switch (decision) {
+        DuplicateDecisionType.sameChild =>
+          DuplicateResolutionOutcome.linkedAsFollowUp,
+        DuplicateDecisionType.differentChildren =>
+          DuplicateResolutionOutcome.createdNewChild,
+        DuplicateDecisionType.reviewLater =>
+          DuplicateResolutionOutcome.savedForLater,
+      };
+      final dismissedSiblingIds = <String>[];
+      var remainingSiblingCount = 0;
 
       if (srcRow != null && decision == DuplicateDecisionType.sameChild) {
         final target = await db.childrenDao.findById(cand.candidateChildId);
@@ -216,46 +272,104 @@ class DuplicateReviewService {
               linkedScreeningId: Value(screening.id),
             ),
           );
+
+          // Auto-dismiss any other open candidate cards for this same Excel
+          // row so a single incoming screening can never be linked twice.
+          for (final sib in siblingCandidates) {
+            await (db.update(db.duplicateMatchCandidates)
+                  ..where((c) => c.id.equals(sib.id)))
+                .write(
+              DuplicateMatchCandidatesCompanion(
+                status: Value(DuplicateCandidateStatus.resolvedDifferent.code),
+              ),
+            );
+            await db.into(db.duplicateReviewDecisions).insertOnConflictUpdate(
+                  DuplicateReviewDecisionsCompanion.insert(
+                    id: uuid.v4(),
+                    candidateId: sib.id,
+                    decision: DuplicateDecisionType.differentChildren.code,
+                    evidenceSnapshotJson: jsonEncode({
+                      'candidateChildId': sib.candidateChildId,
+                      'rowFingerprint': srcRow.rowFingerprint,
+                    }),
+                    notes: Value(
+                      'Auto-dismissed: incoming row linked to ${target.permanentChildId} as same child.',
+                    ),
+                    decidedBy: Value(actorUserId),
+                    decidedAt: now,
+                  ),
+                );
+            await db.syncAndAuditDao.appendAudit(
+              AuditRecordsCompanion.insert(
+                id: uuid.v4(),
+                actorUserId: Value(actorUserId),
+                actorRole: Value(actorRole),
+                deviceId: deviceId,
+                source: 'MOBILE_APP',
+                action: 'DUPLICATE_AUTO_DISMISSED',
+                entityType: 'DUPLICATE_CANDIDATE',
+                entityId: sib.id,
+                reason: Value(
+                  'Incoming row linked to ${target.permanentChildId} as same child.',
+                ),
+                occurredAt: now,
+              ),
+            );
+            dismissedSiblingIds.add(sib.id);
+          }
         }
       } else if (srcRow != null &&
           decision == DuplicateDecisionType.differentChildren) {
-        final payload =
-            jsonDecode(srcRow.rawPayloadJson) as Map<String, dynamic>;
-        final cells = (payload['cells'] as Map<String, dynamic>?) ?? const {};
-        final monthBanner = payload['monthBanner'] as String?;
-        final rawName = (cells['G'] ?? 'Unnamed').toString().trim();
-        final awcName = (cells['F'] ?? 'Unspecified AWC').toString().trim();
-        final awc = await childrenRepo.ensureAwc(name: awcName);
-        final newChild = await childrenRepo.registerChild(
-          displayName: rawName,
-          currentAwcId: awc.id,
-          registrationDate: _parseAnchorDate(monthBanner).date,
-          source: RegistrationSource.excelImport,
-          dob: tryParseUserDate((cells['H'] ?? '').toString()),
-          gender: Gender.fromCode(
-            normaliseGenderCode((cells['J'] ?? '').toString()),
-          ),
-          actorUserId: actorUserId,
-          actorRole: actorRole,
-        );
-        final screening = await _createScreeningFromImportRow(
-          row: srcRow,
-          cells: cells,
-          monthBanner: monthBanner,
-          treatWeightAsKg: (payload['treatWeightAsKg'] as bool?) ?? true,
-          childId: newChild.id,
-          awcId: awc.id,
-          actorUserId: actorUserId,
-          actorRole: actorRole,
-        );
-        await (db.update(db.importRows)..where((r) => r.id.equals(srcRow!.id)))
-            .write(
-          ImportRowsCompanion(
-            rowStatus: Value(ImportRowStatus.confirmedDifferent.code),
-            linkedChildId: Value(newChild.id),
-            linkedScreeningId: Value(screening.id),
-          ),
-        );
+        if (srcRow.linkedScreeningId != null) {
+          // Guard against legacy multi-candidate rows already linked by an
+          // earlier decision (avoids UNIQUE constraint crash & duplicate child).
+          outcome = DuplicateResolutionOutcome.dismissedAlreadyLinked;
+        } else if (siblingCandidates.isNotEmpty) {
+          // Wait until every candidate match for this Excel row is rejected
+          // before registering a brand-new child profile.
+          outcome = DuplicateResolutionOutcome.dismissedWaitingOthers;
+          remainingSiblingCount = siblingCandidates.length;
+        } else {
+          final payload =
+              jsonDecode(srcRow.rawPayloadJson) as Map<String, dynamic>;
+          final cells = (payload['cells'] as Map<String, dynamic>?) ?? const {};
+          final monthBanner = payload['monthBanner'] as String?;
+          final rawName = (cells['G'] ?? 'Unnamed').toString().trim();
+          final awcName = (cells['F'] ?? 'Unspecified AWC').toString().trim();
+          final awc = await childrenRepo.ensureAwc(name: awcName);
+          final newChild = await childrenRepo.registerChild(
+            displayName: rawName,
+            currentAwcId: awc.id,
+            registrationDate: _parseAnchorDate(monthBanner).date,
+            source: RegistrationSource.excelImport,
+            dob: tryParseUserDate((cells['H'] ?? '').toString()),
+            gender: Gender.fromCode(
+              normaliseGenderCode((cells['J'] ?? '').toString()),
+            ),
+            actorUserId: actorUserId,
+            actorRole: actorRole,
+          );
+          final screening = await _createScreeningFromImportRow(
+            row: srcRow,
+            cells: cells,
+            monthBanner: monthBanner,
+            treatWeightAsKg: (payload['treatWeightAsKg'] as bool?) ?? true,
+            childId: newChild.id,
+            awcId: awc.id,
+            actorUserId: actorUserId,
+            actorRole: actorRole,
+          );
+          await (db.update(db.importRows)
+                ..where((r) => r.id.equals(srcRow!.id)))
+              .write(
+            ImportRowsCompanion(
+              rowStatus: Value(ImportRowStatus.confirmedDifferent.code),
+              linkedChildId: Value(newChild.id),
+              linkedScreeningId: Value(screening.id),
+            ),
+          );
+          outcome = DuplicateResolutionOutcome.createdNewChild;
+        }
       }
 
       await db.syncAndAuditDao.appendAudit(
@@ -268,9 +382,15 @@ class DuplicateReviewService {
           action: 'DUPLICATE_DECISION_${decision.code}',
           entityType: 'DUPLICATE_CANDIDATE',
           entityId: candidateId,
-          reason: Value(notes),
+          reason: Value(decisionNotes),
           occurredAt: now,
         ),
+      );
+
+      return DuplicateResolutionResult(
+        outcome: outcome,
+        dismissedSiblingIds: dismissedSiblingIds,
+        remainingSiblingCount: remainingSiblingCount,
       );
     });
   }
