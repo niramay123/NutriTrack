@@ -10,4 +10,5 @@ public interface ScreeningRecordRepository extends JpaRepository<ScreeningRecord
     List<ScreeningRecord> findByAwcIdInAndIsSupersededFalse(java.util.Collection<String> awcIds);
     Optional<ScreeningRecord> findByClientMutationId(String clientMutationId);
     List<ScreeningRecord> findByChildId(String childId);
+    List<ScreeningRecord> findByChildIdIn(java.util.Collection<String> childIds);
 }

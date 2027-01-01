@@ -2,10 +2,12 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/auth/auth_client.dart';
 import '../../core/database/app_database.dart';
 import '../../core/database/local_repositories.dart';
 import '../../core/database/screening_draft_store.dart';
 import '../../core/security/secure_store.dart';
+import '../../core/sync/cloud_backup_service.dart';
 import '../../core/sync/http_sync_remote_client.dart';
 import '../../core/sync/sync_engine.dart';
 import '../../core/utils/duplicate_matcher.dart';
@@ -213,15 +215,51 @@ final followUpQueueProvider =
 
 const _apiBaseUrl = String.fromEnvironment('NUTRITRACK_API_BASE_URL');
 
+final apiBaseUrlProvider = Provider<String>(
+  (ref) => _apiBaseUrl.replaceAll(RegExp(r'/+$'), ''),
+);
+
 final secureStoreProvider = Provider<SecureStore>((ref) => SecureStore());
 
+final authClientProvider = Provider<AuthClient>((ref) {
+  return AuthClient(
+    baseUrl: ref.watch(apiBaseUrlProvider),
+    secureStore: ref.watch(secureStoreProvider),
+  );
+});
+
+final authSessionProvider = FutureProvider<AuthSessionInfo?>((ref) async {
+  final store = ref.watch(secureStoreProvider);
+  final userId = await store.readSessionUserId();
+  if (userId == null || userId.isEmpty) return null;
+  final staffId = await store.readSessionStaffId() ?? 'STAFF';
+  final fullName = await store.readSessionFullName() ?? staffId;
+  final role = await store.readSessionRole() ?? 'FIELD_WORKER';
+  return AuthSessionInfo(
+    userId: userId,
+    staffId: staffId,
+    fullName: fullName,
+    role: role,
+  );
+});
+
 final syncRemoteClientProvider = Provider<SyncRemoteClient>((ref) {
-  if (_apiBaseUrl.isEmpty) {
+  final baseUrl = ref.watch(apiBaseUrlProvider);
+  if (baseUrl.isEmpty) {
     return const OfflineUnconfiguredSyncClient();
   }
   return HttpSyncRemoteClient(
-    baseUrl: _apiBaseUrl.replaceAll(RegExp(r'/+$'), ''),
+    baseUrl: baseUrl,
     secureStore: ref.watch(secureStoreProvider),
+    authClient: ref.watch(authClientProvider),
+  );
+});
+
+final cloudBackupServiceProvider = Provider<CloudBackupService>((ref) {
+  return CloudBackupService(
+    db: ref.watch(appDatabaseProvider),
+    deviceId: ref.watch(deviceIdProvider),
+    remote: ref.watch(syncRemoteClientProvider),
   );
 });
 

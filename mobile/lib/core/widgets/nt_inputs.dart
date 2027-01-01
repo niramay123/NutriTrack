@@ -42,9 +42,11 @@ class NtTextField extends StatelessWidget {
     this.hintText,
     this.obscureText = false,
     this.keyboardType,
+    this.textInputAction,
     this.maxLines = 1,
     this.suffixIcon,
     this.onChanged,
+    this.onSubmitted,
   });
 
   final TextEditingController? controller;
@@ -52,9 +54,11 @@ class NtTextField extends StatelessWidget {
   final String? hintText;
   final bool obscureText;
   final TextInputType? keyboardType;
+  final TextInputAction? textInputAction;
   final int maxLines;
   final Widget? suffixIcon;
   final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
 
   @override
   Widget build(BuildContext context) {
@@ -63,8 +67,10 @@ class NtTextField extends StatelessWidget {
       initialValue: controller == null ? initialValue : null,
       obscureText: obscureText,
       keyboardType: keyboardType,
+      textInputAction: textInputAction,
       maxLines: maxLines,
       onChanged: onChanged,
+      onFieldSubmitted: onSubmitted,
       style: AppTypography.bodyMedium.copyWith(fontSize: 15),
       decoration: InputDecoration(
         hintText: hintText,

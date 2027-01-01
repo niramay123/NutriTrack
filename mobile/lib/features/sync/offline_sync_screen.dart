@@ -14,7 +14,8 @@ import '../../core/widgets/nt_top_bar.dart';
 import '../../shared/state/app_providers.dart';
 
 /// Figma frame `14 · Offline and sync` (node 2:294) — backed by real SQLite
-/// `sync_queue` with live pending/failed/conflict counts & manual retry.
+/// `sync_queue` with live pending/failed/conflict counts, full local backfill,
+/// batched upload to Neon PostgreSQL, and pull-restore to a new device.
 class OfflineSyncScreen extends ConsumerStatefulWidget {
   const OfflineSyncScreen({super.key});
 
@@ -24,22 +25,132 @@ class OfflineSyncScreen extends ConsumerStatefulWidget {
 
 class _OfflineSyncScreenState extends ConsumerState<OfflineSyncScreen> {
   bool _syncing = false;
+  String? _progressLabel;
 
-  Future<void> _retrySync() async {
-    setState(() => _syncing = true);
+  Future<void> _syncNow({bool backfillFirst = false}) async {
+    if (_syncing) return;
+    final configured = ref.read(authClientProvider).isConfigured;
+    if (!configured) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No cloud server URL is configured in this build.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _syncing = true;
+      _progressLabel = backfillFirst
+          ? 'Preparing existing local records…'
+          : 'Connecting to server…';
+    });
     try {
-      final res =
-          await ref.read(syncEngineProvider).runSync(forceRetryFailed: true);
+      final backup = ref.read(cloudBackupServiceProvider);
+      if (backfillFirst) {
+        final queued = await backup.queueFullLocalBackfill();
+        if (mounted) {
+          setState(
+            () => _progressLabel = 'Queued $queued record(s). Uploading…',
+          );
+        }
+      }
+      final res = await backup.syncAllToCloud(
+        onProgress: (done, remaining) {
+          if (mounted) {
+            setState(
+              () => _progressLabel =
+                  'Uploaded $done · $remaining remaining…',
+            );
+          }
+        },
+      );
       ref.read(registryRevisionProvider.notifier).bump();
       if (!mounted) return;
       final msg = res.authExpired
-          ? 'Session expired. Sign in again to sync.'
+          ? 'Session expired. Please sign in again to sync.'
           : (res.failed > 0
-              ? 'Queued locally (${res.failed} waiting — server connects in Phase 9).'
-              : 'Synced ${res.pushedSynced} record(s).');
+              ? 'Uploaded ${res.pushedSynced}; ${res.failed} failed (saved locally, safe to retry).'
+              : (res.conflicts > 0
+                  ? 'Uploaded ${res.pushedSynced}; ${res.conflicts} conflict(s) need review.'
+                  : 'Backed up ${res.pushedSynced} record(s) to cloud database.'));
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Sync interrupted: $e')),
+      );
     } finally {
-      if (mounted) setState(() => _syncing = false);
+      if (mounted) {
+        setState(() {
+          _syncing = false;
+          _progressLabel = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _restoreFromCloud() async {
+    if (_syncing) return;
+    final configured = ref.read(authClientProvider).isConfigured;
+    if (!configured) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No cloud server URL is configured in this build.'),
+        ),
+      );
+      return;
+    }
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Restore from cloud database?'),
+        content: const Text(
+          'Downloads all children, screenings, aliases, and follow-up outcomes assigned to your account from PostgreSQL onto this phone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(backgroundColor: AppColors.primary),
+            child: const Text('Restore'),
+          ),
+        ],
+      ),
+    );
+    if (proceed != true || !mounted) return;
+
+    setState(() {
+      _syncing = true;
+      _progressLabel = 'Downloading snapshot from cloud…';
+    });
+    try {
+      final restored =
+          await ref.read(cloudBackupServiceProvider).restoreFromCloud();
+      ref.read(registryRevisionProvider.notifier).bump();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Restored ${restored.children} children, ${restored.screenings} screenings, ${restored.followUps} follow-ups.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Restore failed: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _syncing = false;
+          _progressLabel = null;
+        });
+      }
     }
   }
 
@@ -47,6 +158,9 @@ class _OfflineSyncScreenState extends ConsumerState<OfflineSyncScreen> {
   Widget build(BuildContext context) {
     final snapshotAsync = ref.watch(syncStatusProvider);
     final isOnline = ref.watch(connectivityStatusProvider).value ?? false;
+    final baseUrl = ref.watch(apiBaseUrlProvider);
+    final serverHost =
+        baseUrl.isEmpty ? null : Uri.tryParse(baseUrl)?.host;
 
     return Scaffold(
       appBar: NtBackAppBar(
@@ -73,8 +187,10 @@ class _OfflineSyncScreenState extends ConsumerState<OfflineSyncScreen> {
               const SizedBox(height: 6),
               const Text('Work offline', style: AppTypography.displayTitle),
               const SizedBox(height: 6),
-              const Text(
-                'Your screenings stay on this device until they can sync.',
+              Text(
+                serverHost == null
+                    ? 'Your screenings stay on this device (no cloud server configured).'
+                    : 'Connected to $serverHost. Sync uploads local records safely to Neon PostgreSQL.',
                 style: AppTypography.body,
               ),
               const SizedBox(height: 16),
@@ -125,13 +241,34 @@ class _OfflineSyncScreenState extends ConsumerState<OfflineSyncScreen> {
                         color: isOnline ? AppColors.primary : AppColors.mamText,
                       ),
                     ),
+                    if (_progressLabel != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        _progressLabel!,
+                        style: AppTypography.captionBold.copyWith(
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
               const SizedBox(height: 14),
               NtPrimaryButton(
                 label: _syncing ? 'Syncing…' : 'Retry sync',
-                onPressed: _syncing ? null : _retrySync,
+                onPressed: _syncing ? null : () => _syncNow(),
+              ),
+              const SizedBox(height: 8),
+              NtSecondaryButton(
+                label: 'Back up all existing records to cloud',
+                onPressed: _syncing
+                    ? null
+                    : () => _syncNow(backfillFirst: true),
+              ),
+              const SizedBox(height: 8),
+              NtOutlinedButton(
+                label: 'Restore from cloud database',
+                onPressed: _syncing ? null : _restoreFromCloud,
               ),
               const SizedBox(height: 18),
               const Text(
@@ -149,7 +286,9 @@ class _OfflineSyncScreenState extends ConsumerState<OfflineSyncScreen> {
                   padding: EdgeInsets.zero,
                   child: Column(
                     children: [
-                      for (int i = 0; i < snap.items.length; i++) ...[
+                      for (int i = 0;
+                          i < (snap.items.length > 25 ? 25 : snap.items.length);
+                          i++) ...[
                         Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 14,
@@ -182,9 +321,25 @@ class _OfflineSyncScreenState extends ConsumerState<OfflineSyncScreen> {
                             ],
                           ),
                         ),
-                        if (i != snap.items.length - 1)
+                        if (i !=
+                                (snap.items.length > 25
+                                        ? 25
+                                        : snap.items.length) -
+                                    1 ||
+                            snap.items.length > 25)
                           const Divider(indent: 14, endIndent: 14),
                       ],
+                      if (snap.items.length > 25)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          child: Text(
+                            '…and ${snap.items.length - 25} more queued record(s)',
+                            style: AppTypography.captionBold,
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -213,7 +368,7 @@ class _OfflineSyncScreenState extends ConsumerState<OfflineSyncScreen> {
                     const SizedBox(height: 4),
                     Text(
                       snap.lastSuccessfulSyncAt == null
-                          ? 'Last sync: Not synced yet (server connects in Phase 9)'
+                          ? 'Last sync: Not synced yet — tap "Back up all existing records to cloud".'
                           : 'Last sync: ${formatDisplayDate(snap.lastSuccessfulSyncAt)}',
                       style: AppTypography.caption,
                     ),
@@ -244,7 +399,7 @@ class _OfflineSyncScreenState extends ConsumerState<OfflineSyncScreen> {
                     ),
                     SizedBox(height: 4),
                     Text(
-                      'Uploads resume automatically when a connection is available.',
+                      'Uploads resume safely with idempotency keys when online.',
                       style: AppTypography.caption,
                     ),
                   ],

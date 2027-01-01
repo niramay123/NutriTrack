@@ -2,35 +2,53 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
 import '../../app/theme/app_typography.dart';
 import '../../core/widgets/nt_svg_icon.dart';
+import '../../shared/state/app_providers.dart';
 
 /// Figma frame `01 · Splash` (node 2:2).
-/// Auto-navigates to Login after delay (`AFTER_DELAY -> 2:14`).
-class SplashScreen extends StatefulWidget {
+/// Routes returning signed-in staff directly to Home (offline-first);
+/// otherwise routes to Login.
+class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key, this.autoAdvance = true});
 
   final bool autoAdvance;
 
   @override
-  State<SplashScreen> createState() => _SplashScreenState();
+  ConsumerState<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen> {
+class _SplashScreenState extends ConsumerState<SplashScreen> {
   Timer? _timer;
+  bool _navigated = false;
 
   @override
   void initState() {
     super.initState();
     if (widget.autoAdvance) {
-      _timer = Timer(const Duration(milliseconds: 1400), () {
-        if (mounted) context.go('/login');
-      });
+      _timer = Timer(const Duration(milliseconds: 1400), _goNext);
     }
+  }
+
+  Future<void> _goNext() async {
+    if (_navigated || !mounted) return;
+    _navigated = true;
+    var destination = '/login';
+    if (ref.read(authClientProvider).isConfigured) {
+      try {
+        final hasSession =
+            await ref.read(secureStoreProvider).hasStoredSession();
+        if (hasSession) destination = '/home';
+      } catch (_) {
+        destination = '/login';
+      }
+    }
+    if (mounted) context.go(destination);
   }
 
   @override
@@ -47,7 +65,7 @@ class _SplashScreenState extends State<SplashScreen> {
         backgroundColor: AppColors.primary,
         body: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: () => context.go('/login'),
+          onTap: _goNext,
           child: SafeArea(
             child: Column(
               children: [

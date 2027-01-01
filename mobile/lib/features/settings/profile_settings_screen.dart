@@ -43,7 +43,8 @@ class ProfileSettingsScreen extends ConsumerWidget {
       );
       if (proceed != true) return;
     }
-    await ref.read(secureStoreProvider).clearSession();
+    await ref.read(authClientProvider).logout();
+    ref.invalidate(authSessionProvider);
     if (context.mounted) context.go('/login');
   }
 
@@ -52,6 +53,12 @@ class ProfileSettingsScreen extends ConsumerWidget {
     final awcs = ref.watch(dbAwcListProvider).value ?? const [];
     final syncSnap = ref.watch(syncStatusProvider).value;
     final waiting = syncSnap?.waitingCount ?? 0;
+    final session = ref.watch(authSessionProvider).value;
+    final roleLabel = (session?.role ?? 'LOCAL MODE').replaceAll('_', ' ');
+    final displayName = session?.fullName ?? 'NutriTrack Staff';
+    final staffSubtitle = session == null
+        ? 'Device ${ref.watch(deviceIdProvider)}'
+        : '${session.staffId} · Device ${ref.watch(deviceIdProvider)}';
 
     return Scaffold(
       appBar: NtBackAppBar(
@@ -83,15 +90,15 @@ class ProfileSettingsScreen extends ConsumerWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const NtEyebrow('FIELD WORKER'),
+                        NtEyebrow(roleLabel),
                         const SizedBox(height: 3),
-                        const Text(
-                          'NutriTrack Staff',
+                        Text(
+                          displayName,
                           style: AppTypography.appBarTitle,
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Device ${ref.watch(deviceIdProvider)}',
+                          staffSubtitle,
                           style: AppTypography.caption,
                         ),
                       ],

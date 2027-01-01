@@ -309,6 +309,57 @@ class NutriTrackBackendIntegrationTest {
                         .header("Authorization", "Bearer " + fieldToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.appliedCount").value(org.hamcrest.Matchers.greaterThanOrEqualTo(1)));
+
+        // Full cloud backup/restore test: push screening + outcome linked to synced child,
+        // verify /sync/snapshot returns complete persisted rows scoped by AWC.
+        String scrId = UUID.randomUUID().toString();
+        String scrKey = "idem-scr-" + UUID.randomUUID();
+        String fuKey = "idem-fu-" + UUID.randomUUID();
+        String batch2 = """
+                {
+                  "items": [
+                    {
+                      "idempotencyKey": "%s",
+                      "deviceId": "DEV-TEST",
+                      "entityType": "SCREENING",
+                      "entityId": "%s",
+                      "operationType": "CREATE",
+                      "payloadJson": "{\\"childId\\":\\"%s\\",\\"awcId\\":\\"%s\\",\\"cycleId\\":\\"cyc-2026-27-v1\\",\\"screeningYear\\":\\"2026-27\\",\\"visitType\\":\\"VISIT_1\\",\\"screeningDate\\":\\"2026-05-12\\",\\"screeningDatePrecision\\":\\"DAY\\",\\"heightCm\\":82.5,\\"weightKg\\":9.4,\\"muacCm\\":11.9,\\"classification\\":\\"SAM\\",\\"sourceType\\":\\"EXCEL_IMPORT\\",\\"treatmentGiven\\":\\"YES\\",\\"treatmentDescription\\":\\"IFA syrup\\",\\"isReferred\\":\\"YES\\",\\"referredLocationRaw\\":\\"NRC Taloda\\"}"
+                    },
+                    {
+                      "idempotencyKey": "%s",
+                      "deviceId": "DEV-TEST",
+                      "entityType": "FOLLOW_UP_OUTCOME",
+                      "entityId": "fu-%s",
+                      "operationType": "UPDATE",
+                      "payloadJson": "{\\"childId\\":\\"%s\\",\\"awcId\\":\\"%s\\",\\"cycleId\\":\\"cyc-2026-27-v2\\",\\"outcome\\":\\"NOT_AVAILABLE\\",\\"outcomeDate\\":\\"2026-10-20\\",\\"notes\\":\\"Away at farm\\"}"
+                    }
+                  ]
+                }
+                """.formatted(scrKey, scrId, childUuid, awc1Id, fuKey, childUuid, childUuid, awc1Id);
+
+        mockMvc.perform(post("/api/v1/sync/push")
+                        .header("Authorization", "Bearer " + fieldToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(batch2))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[0].outcome").value("SYNCED"))
+                .andExpect(jsonPath("$.results[1].outcome").value("SYNCED"));
+
+        mockMvc.perform(get("/api/v1/sync/snapshot")
+                        .header("Authorization", "Bearer " + fieldToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.children[?(@.id=='" + childUuid + "')].displayName").value("Offline Sync Child"))
+                .andExpect(jsonPath("$.screenings[?(@.id=='" + scrId + "')].classification").value("SAM"))
+                .andExpect(jsonPath("$.treatments.length()").value(org.hamcrest.Matchers.greaterThanOrEqualTo(1)))
+                .andExpect(jsonPath("$.referrals.length()").value(org.hamcrest.Matchers.greaterThanOrEqualTo(1)))
+                .andExpect(jsonPath("$.followUpOutcomes[?(@.outcome=='NOT_AVAILABLE')].notes").value("Away at farm"));
+
+        // Verify V3 seeded all 140 canonical AWCs (+ 2 created by test setup = 142)
+        mockMvc.perform(get("/api/v1/sync/snapshot")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.counts.locations").value(org.hamcrest.Matchers.greaterThanOrEqualTo(140)));
     }
 
     @Test

@@ -100,7 +100,7 @@ class OnlineSyncedScreen extends ConsumerWidget {
                         const SizedBox(height: 6),
                         Text(
                           snap?.lastSuccessfulSyncAt == null
-                              ? 'Remote sync backend connects in Phase 9.'
+                              ? 'Not synced to cloud yet.'
                               : 'Last sync: ${formatDisplayDate(snap!.lastSuccessfulSyncAt)}',
                           style: AppTypography.caption,
                         ),
@@ -109,9 +109,9 @@ class OnlineSyncedScreen extends ConsumerWidget {
                   ),
                   const SizedBox(height: 14),
                   const NtNoticeCard(
-                    eyebrow: 'LOCAL-FIRST STORAGE',
+                    eyebrow: 'CLOUD BACKUP & OFFLINE SYNC',
                     message:
-                        'Idempotency keys, retry backoff, and conflict tracking are active in SQLite. Spring Boot REST transport connects in Phase 9.',
+                        'Idempotency keys, rotating JWT auth, retry backoff, and conflict tracking keep SQLite and Neon PostgreSQL in sync over HTTPS.',
                   ),
                 ],
               ),

@@ -151,6 +151,20 @@ public class ChildService {
 
     @Transactional
     public Child register(CurrentUser user, RegisterChildRequest req, boolean skipDuplicateCheck) {
+        if (req.id() != null && !req.id().isBlank()) {
+            Optional<Child> byId = childRepo.findById(req.id());
+            if (byId.isPresent()) {
+                scopeService.assertAwcAccess(user.userId(), user.roleCode(), byId.get().getCurrentAwcId());
+                return byId.get();
+            }
+        }
+        if (req.permanentChildId() != null && !req.permanentChildId().isBlank()) {
+            Optional<Child> byPerm = childRepo.findByPermanentChildId(req.permanentChildId());
+            if (byPerm.isPresent()) {
+                scopeService.assertAwcAccess(user.userId(), user.roleCode(), byPerm.get().getCurrentAwcId());
+                return byPerm.get();
+            }
+        }
         scopeService.assertAwcAccess(user.userId(), user.roleCode(), req.currentAwcId());
         if (req.displayName() == null || req.displayName().isBlank()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "NAME_REQUIRED", "Child name is required.");
@@ -213,6 +227,28 @@ public class ChildService {
         auditService.record(user.userId(), user.roleCode(), c.getCreatedDeviceId(), "MOBILE_APP",
                 "CHILD_CREATED", "CHILD", c.getId(), null, "{\"permanentId\":\"" + c.getPermanentChildId() + "\"}", null);
         logChange("CHILD", c.getId(), c.getCurrentAwcId(), "CREATE");
+        return c;
+    }
+
+    @Transactional
+    public Child registerFromSync(
+            CurrentUser user,
+            RegisterChildRequest req,
+            List<String> extraAliases,
+            boolean isArchived,
+            String archiveReason
+    ) {
+        Child c = register(user, req, true);
+        if (extraAliases != null) {
+            for (String raw : extraAliases) {
+                if (raw != null && !raw.isBlank()) {
+                    addAliasInternal(c.getId(), raw.trim(), "IMPORT_VARIANT", user.userId());
+                }
+            }
+        }
+        if (isArchived && !c.isArchived()) {
+            c = setArchived(user, c.getId(), true, archiveReason == null ? "Synced archive state" : archiveReason);
+        }
         return c;
     }
 

@@ -49,6 +49,43 @@ public class ScreeningService {
             String deviceId
     ) {}
 
+    public record SyncScreeningRequest(
+            String id,
+            String awcId,
+            String cycleId,
+            String screeningYear,
+            String visitType,
+            LocalDate screeningDate,
+            String screeningDatePrecision,
+            String screeningMonthLabel,
+            String reportedAgeRaw,
+            BigDecimal heightCm,
+            BigDecimal weightKg,
+            BigDecimal muacCm,
+            BigDecimal headCircumferenceCm,
+            String sdScoreRaw,
+            String bilateralPittingOedema,
+            String classification,
+            String immunizationStatus,
+            String defectsAtBirthCode,
+            String deficienciesCode,
+            String diseasesCode,
+            String developmentalDelaysCode,
+            String otherObservations,
+            String treatmentGiven,
+            String treatmentDescription,
+            String isReferred,
+            String referredLocationRaw,
+            String feedbackStatus,
+            String remarks,
+            String sourceType,
+            boolean isSuperseded,
+            String supersedesRecordId,
+            String correctionReason,
+            String clientMutationId,
+            String deviceId
+    ) {}
+
     public record CorrectScreeningRequest(
             BigDecimal heightCm,
             BigDecimal weightKg,
@@ -217,6 +254,160 @@ public class ScreeningService {
                 "SCREENING_CREATED", "SCREENING", rec.getId(), null, "{\"classification\":\"" + rec.getClassification() + "\"}", null);
         logChange("SCREENING", rec.getId(), awcId, "CREATE");
         return rec;
+    }
+
+    @Transactional
+    public ScreeningRecord createFromSync(CurrentUser user, String childId, SyncScreeningRequest req) {
+        if (req.id() != null && !req.id().isBlank()) {
+            Optional<ScreeningRecord> byId = screeningRepo.findById(req.id());
+            if (byId.isPresent()) {
+                scopeService.assertAwcAccess(user.userId(), user.roleCode(), byId.get().getAwcId());
+                return byId.get();
+            }
+        }
+        String mutId = (req.clientMutationId() == null || req.clientMutationId().isBlank())
+                ? UUID.randomUUID().toString()
+                : req.clientMutationId();
+        Optional<ScreeningRecord> byMut = screeningRepo.findByClientMutationId(mutId);
+        if (byMut.isPresent()) {
+            scopeService.assertAwcAccess(user.userId(), user.roleCode(), byMut.get().getAwcId());
+            return byMut.get();
+        }
+
+        Child c = childService.getByIdFollowingMerge(user, childId);
+        String awcId = (req.awcId() == null || req.awcId().isBlank()) ? c.getCurrentAwcId() : req.awcId();
+        scopeService.assertAwcAccess(user.userId(), user.roleCode(), awcId);
+
+        if (req.classification() == null || req.classification().isBlank()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "CLASSIFICATION_REQUIRED",
+                    "Human-confirmed nutritional classification is required.");
+        }
+
+        LocalDate scrDate = req.screeningDate() == null ? LocalDate.now() : req.screeningDate();
+        String precision = "MONTH".equalsIgnoreCase(req.screeningDatePrecision()) ? "MONTH" : "DAY";
+        String monthLabel = "MONTH".equals(precision)
+                ? (req.screeningMonthLabel() != null && !req.screeningMonthLabel().isBlank()
+                        ? req.screeningMonthLabel()
+                        : CycleDateUtils.monthLabel(scrDate))
+                : null;
+        String year = req.screeningYear() == null || req.screeningYear().isBlank() ? "2026-27" : req.screeningYear();
+        String visitType = req.visitType() == null || req.visitType().isBlank()
+                ? CycleDateUtils.visitTypeForDate(scrDate)
+                : req.visitType();
+        String cycleId = req.cycleId() == null || req.cycleId().isBlank()
+                ? CycleDateUtils.cycleIdForYearAndDate(year, scrDate)
+                : req.cycleId();
+
+        List<ScreeningRecord> priorActive =
+                screeningRepo.findByChildIdAndIsSupersededFalseOrderByScreeningDateDescCreatedAtDesc(c.getId());
+        ScreeningRecord previous = priorActive.stream()
+                .filter(s -> !s.getScreeningDate().isAfter(scrDate))
+                .findFirst()
+                .orElse(null);
+
+        Instant now = Instant.now();
+        ScreeningRecord rec = new ScreeningRecord();
+        rec.setId(req.id() != null && !req.id().isBlank() ? req.id() : UUID.randomUUID().toString());
+        rec.setChildId(c.getId());
+        rec.setAwcId(awcId);
+        rec.setCycleId(cycleId);
+        rec.setScreeningYear(year);
+        rec.setVisitType(visitType);
+        rec.setScreeningDate(scrDate);
+        rec.setScreeningDatePrecision(precision);
+        rec.setScreeningMonthLabel(monthLabel);
+        rec.setReportedAgeRaw(req.reportedAgeRaw());
+        rec.setHeightCm(req.heightCm());
+        rec.setWeightKg(req.weightKg());
+        rec.setMuacCm(req.muacCm());
+        rec.setHeadCircumferenceCm(req.headCircumferenceCm());
+        rec.setSdScoreRaw(req.sdScoreRaw());
+        rec.setBilateralPittingOedema(req.bilateralPittingOedema() == null ? "UNKNOWN" : req.bilateralPittingOedema());
+        rec.setClassification(req.classification());
+        rec.setClassificationConfirmedBy(user.userId());
+        rec.setClassificationConfirmedAt(now);
+        rec.setImmunizationStatus(req.immunizationStatus() == null ? "UNKNOWN" : req.immunizationStatus());
+        rec.setDefectsAtBirthCode(req.defectsAtBirthCode());
+        rec.setDeficienciesCode(req.deficienciesCode());
+        rec.setDiseasesCode(req.diseasesCode());
+        rec.setDevelopmentalDelaysCode(req.developmentalDelaysCode());
+        rec.setOtherObservations(req.otherObservations());
+        rec.setRemarks(req.remarks());
+        rec.setSourceType(req.sourceType() == null || req.sourceType().isBlank() ? "FIELD_APP" : req.sourceType());
+        rec.setSuperseded(req.isSuperseded());
+        rec.setSupersedesRecordId(req.supersedesRecordId());
+        rec.setCorrectionReason(req.correctionReason());
+        rec.setClientMutationId(mutId);
+        rec.setCreatedBy(user.userId());
+        rec.setCreatedDeviceId(req.deviceId() == null || req.deviceId().isBlank() ? "SERVER" : req.deviceId());
+        rec.setCreatedAt(now);
+        screeningRepo.save(rec);
+
+        if (!rec.isSuperseded()) {
+            recordTransition(c.getId(), previous, rec, now);
+            upsertOutcome(c.getId(), awcId, cycleId, "COMPLETED", rec.getId(), scrDate, null, user.userId());
+        }
+
+        if ((req.treatmentGiven() != null && !"UNKNOWN".equals(req.treatmentGiven()))
+                || (req.treatmentDescription() != null && !req.treatmentDescription().isBlank())) {
+            TreatmentRecord tr = new TreatmentRecord();
+            tr.setId(UUID.randomUUID().toString());
+            tr.setScreeningRecordId(rec.getId());
+            tr.setTreatmentGiven(req.treatmentGiven() == null ? "YES" : req.treatmentGiven());
+            tr.setDescription(req.treatmentDescription());
+            tr.setCreatedBy(user.userId());
+            tr.setCreatedAt(now);
+            treatmentRepo.save(tr);
+        }
+        if ((req.isReferred() != null && !"UNKNOWN".equals(req.isReferred()))
+                || (req.referredLocationRaw() != null && !req.referredLocationRaw().isBlank())
+                || (req.feedbackStatus() != null && !req.feedbackStatus().isBlank())) {
+            ReferralRecord rr = new ReferralRecord();
+            rr.setId(UUID.randomUUID().toString());
+            rr.setScreeningRecordId(rec.getId());
+            rr.setIsReferred(req.isReferred() == null ? "UNKNOWN" : req.isReferred());
+            rr.setReferredLocationRaw(req.referredLocationRaw());
+            rr.setFeedbackStatus(req.feedbackStatus());
+            rr.setCreatedBy(user.userId());
+            rr.setCreatedAt(now);
+            referralRepo.save(rr);
+        }
+
+        auditService.record(user.userId(), user.roleCode(), rec.getCreatedDeviceId(), "SYNC",
+                "SCREENING_CREATED", "SCREENING", rec.getId(), null, "{\"classification\":\"" + rec.getClassification() + "\"}", null);
+        logChange("SCREENING", rec.getId(), awcId, "CREATE");
+        return rec;
+    }
+
+    @Transactional
+    public FollowUpOutcome upsertOutcomeFromSync(
+            CurrentUser user,
+            String childId,
+            String awcId,
+            String cycleId,
+            String outcome,
+            String screeningRecordId,
+            LocalDate outcomeDate,
+            String notes
+    ) {
+        Child c = childService.getByIdFollowingMerge(user, childId);
+        String resolvedAwc = (awcId == null || awcId.isBlank()) ? c.getCurrentAwcId() : awcId;
+        scopeService.assertAwcAccess(user.userId(), user.roleCode(), resolvedAwc);
+        FollowUpOutcome existing = followUpRepo.findByChildIdAndCycleId(c.getId(), cycleId).orElse(null);
+        // Never downgrade a COMPLETED outcome linked to a screening record back to PENDING.
+        if (existing != null && "COMPLETED".equals(existing.getOutcome()) && "PENDING".equals(outcome)) {
+            return existing;
+        }
+        String linkedScr = screeningRecordId != null ? screeningRecordId
+                : (existing != null ? existing.getScreeningRecordId() : null);
+        FollowUpOutcome saved = upsertOutcome(
+                c.getId(), resolvedAwc, cycleId,
+                outcome == null || outcome.isBlank() ? "PENDING" : outcome,
+                linkedScr, outcomeDate == null ? LocalDate.now() : outcomeDate,
+                notes, user.userId()
+        );
+        logChange("FOLLOW_UP_OUTCOME", saved.getId(), resolvedAwc, "UPDATE");
+        return saved;
     }
 
     @Transactional

@@ -174,6 +174,7 @@ class LocalChildrenRepository {
         ),
       );
 
+      final awcRow = await db.locationsDao.findById(currentAwcId);
       await db.syncAndAuditDao.enqueueSync(
         SyncQueueCompanion.insert(
           id: uuid.v4(),
@@ -186,7 +187,18 @@ class LocalChildrenRepository {
           payloadJson: jsonEncode({
             'id': childUuid,
             'permanentChildId': permanentId,
+            'displayName': cleanName,
+            'dob': dob?.toIso8601String().substring(0, 10),
+            'dobIsEstimated': dobIsEstimated,
+            'gender': gender.code,
+            'guardianName': cleanGuardian,
+            'guardianRelation': guardianRelation?.trim().isEmpty ?? true
+                ? null
+                : guardianRelation!.trim(),
+            'guardianContact': cleanContact,
             'currentAwcId': currentAwcId,
+            'awcName': awcRow?.name,
+            'registrationDate': registrationDate.toIso8601String().substring(0, 10),
             'registrationSource': source.code,
           }),
           idempotencyKey: mutationId,
@@ -311,7 +323,16 @@ class LocalChildrenRepository {
           operationType: SyncOperationType.update.code,
           payloadJson: jsonEncode({
             'id': childId,
-            'version': expectedVersion + 1,
+            'expectedVersion': expectedVersion,
+            'displayName': cleanName,
+            'dob': (dob ?? existing.dob)?.toIso8601String().substring(0, 10),
+            'gender': (gender ?? Gender.fromCode(existing.gender)).code,
+            'guardianName': cleanGuardian ?? existing.guardianName,
+            'guardianRelation': guardianRelation?.trim().isEmpty ?? true
+                ? existing.guardianRelation
+                : guardianRelation!.trim(),
+            'guardianContact': cleanContact ?? existing.guardianContact,
+            'reason': reason.trim(),
           }),
           idempotencyKey: mutationId,
           syncState: SyncQueueState.pending.code,
@@ -377,7 +398,11 @@ class LocalChildrenRepository {
                   ? SyncOperationType.archive
                   : SyncOperationType.restore)
               .code,
-          payloadJson: jsonEncode({'id': childId, 'archived': archived}),
+          payloadJson: jsonEncode({
+            'id': childId,
+            'archived': archived,
+            'reason': reason.trim(),
+          }),
           idempotencyKey: mutationId,
           syncState: SyncQueueState.pending.code,
           createdAt: now,
@@ -750,6 +775,7 @@ class LocalChildrenRepository {
           occurredAt: now,
         ),
       );
+      final destAwc = await db.locationsDao.findById(toAwcId);
       await db.syncAndAuditDao.enqueueSync(
         SyncQueueCompanion.insert(
           id: uuid.v4(),
@@ -763,7 +789,9 @@ class LocalChildrenRepository {
             'id': childId,
             'fromAwcId': fromAwcId,
             'toAwcId': toAwcId,
-            'effectiveDate': effectiveDate.toIso8601String(),
+            'toAwcName': destAwc?.name,
+            'effectiveDate': effectiveDate.toIso8601String().substring(0, 10),
+            'reason': reason?.trim().isEmpty ?? true ? 'AWC transfer' : reason!.trim(),
           }),
           idempotencyKey: mutationId,
           syncState: SyncQueueState.pending.code,
@@ -982,6 +1010,7 @@ class LocalScreeningRepository {
         ),
       );
 
+      final scrAwc = await db.locationsDao.findById(awcId);
       await db.syncAndAuditDao.enqueueSync(
         SyncQueueCompanion.insert(
           id: uuid.v4(),
@@ -994,8 +1023,35 @@ class LocalScreeningRepository {
           payloadJson: jsonEncode({
             'id': screeningId,
             'childId': childId,
+            'awcId': awcId,
+            'awcName': scrAwc?.name,
             'cycleId': cycleId,
+            'screeningYear': screeningYear,
+            'visitType': visitType.code,
+            'screeningDate': screeningDate.toIso8601String().substring(0, 10),
+            'screeningDatePrecision': screeningDatePrecision,
+            'screeningMonthLabel': screeningMonthLabel,
+            'reportedAgeRaw': reportedAgeRaw,
+            'heightCm': heightCm,
+            'weightKg': weightKg,
+            'muacCm': muacCm,
+            'headCircumferenceCm': headCircumferenceCm,
+            'sdScoreRaw': sdScoreRaw,
+            'bilateralPittingOedema': bilateralPittingOedema.code,
             'classification': classification.code,
+            'immunizationStatus': immunizationStatus.code,
+            'defectsAtBirthCode': defectsAtBirthCode,
+            'deficienciesCode': deficienciesCode,
+            'diseasesCode': diseasesCode,
+            'developmentalDelaysCode': developmentalDelaysCode,
+            'otherObservations': otherObservations,
+            'remarks': remarks,
+            'sourceType': sourceType.code,
+            if (treatmentGiven != null) 'treatmentGiven': treatmentGiven.code,
+            'treatmentDescription': treatmentDescription,
+            if (isReferred != null) 'isReferred': isReferred.code,
+            'referredLocationRaw': referredLocationRaw,
+            'feedbackStatus': feedbackStatus,
           }),
           idempotencyKey: mutationId,
           syncState: SyncQueueState.pending.code,
@@ -1357,6 +1413,7 @@ class LocalScreeningRepository {
           occurredAt: now,
         ),
       );
+      final fuAwc = await db.locationsDao.findById(awcId);
       await db.syncAndAuditDao.enqueueSync(
         SyncQueueCompanion.insert(
           id: uuid.v4(),
@@ -1369,8 +1426,13 @@ class LocalScreeningRepository {
           payloadJson: jsonEncode({
             'id': id,
             'childId': childId,
+            'awcId': awcId,
+            'awcName': fuAwc?.name,
             'cycleId': cycleId,
             'outcome': outcome.code,
+            'screeningRecordId': existing?.screeningRecordId,
+            'outcomeDate': effectiveDate.toIso8601String().substring(0, 10),
+            'notes': notes?.trim().isEmpty ?? true ? null : notes!.trim(),
           }),
           idempotencyKey: mutationId,
           syncState: SyncQueueState.pending.code,

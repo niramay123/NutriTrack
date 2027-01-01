@@ -1,39 +1,102 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
 import '../../app/theme/app_typography.dart';
+import '../../core/auth/auth_client.dart';
 import '../../core/widgets/nt_buttons.dart';
 import '../../core/widgets/nt_cards.dart';
 import '../../core/widgets/nt_inputs.dart';
 import '../../core/widgets/nt_states.dart';
 import '../../core/widgets/nt_svg_icon.dart';
+import '../../shared/state/app_providers.dart';
 
-/// Figma frame `02 · Login` (node 2:14).
-/// Phase 1 preview only — navigates to Home without live backend auth.
-class LoginScreen extends StatefulWidget {
+/// Figma frame `02 · Login` (node 2:14) — wired to real Spring Boot JWT auth
+/// when `NUTRITRACK_API_BASE_URL` is configured.
+class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
 
   @override
-  State<LoginScreen> createState() => _LoginScreenState();
+  ConsumerState<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends State<LoginScreen> {
-  final _staffIdController = TextEditingController(text: 'AWC-STAFF-014');
-  final _passwordController = TextEditingController(text: '••••••••••');
+class _LoginScreenState extends ConsumerState<LoginScreen> {
+  final _staffIdController = TextEditingController();
+  final _passwordController = TextEditingController();
   bool _obscurePassword = true;
+  bool _submitting = false;
+  bool _slowWakeHint = false;
+  String? _errorMessage;
+  Timer? _wakeTimer;
 
   @override
   void dispose() {
+    _wakeTimer?.cancel();
     _staffIdController.dispose();
     _passwordController.dispose();
     super.dispose();
   }
 
+  Future<void> _signIn() async {
+    if (_submitting) return;
+    final authClient = ref.read(authClientProvider);
+    if (!authClient.isConfigured) {
+      // Local/preview builds without a backend URL continue in local-only mode.
+      context.go('/home');
+      return;
+    }
+
+    setState(() {
+      _submitting = true;
+      _slowWakeHint = false;
+      _errorMessage = null;
+    });
+    _wakeTimer?.cancel();
+    _wakeTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted && _submitting) {
+        setState(() => _slowWakeHint = true);
+      }
+    });
+
+    try {
+      await authClient.login(
+        staffId: _staffIdController.text,
+        password: _passwordController.text,
+        deviceId: ref.read(deviceIdProvider),
+      );
+      ref.invalidate(authSessionProvider);
+      if (mounted) context.go('/home');
+    } on AuthException catch (e) {
+      if (mounted) setState(() => _errorMessage = e.message);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _errorMessage = 'Could not sign in right now. Please try again.',
+        );
+      }
+    } finally {
+      _wakeTimer?.cancel();
+      if (mounted) {
+        setState(() {
+          _submitting = false;
+          _slowWakeHint = false;
+        });
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isConfigured = ref.watch(authClientProvider).isConfigured;
+    final host = isConfigured
+        ? Uri.tryParse(ref.watch(apiBaseUrlProvider))?.host ?? 'cloud server'
+        : null;
+
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: AppTheme.lightOverlay,
       child: Scaffold(
@@ -68,7 +131,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   label: 'Staff ID',
                   child: NtTextField(
                     controller: _staffIdController,
-                    hintText: 'Enter staff ID',
+                    hintText: 'e.g. ADMIN-001',
+                    textInputAction: TextInputAction.next,
                   ),
                 ),
                 const SizedBox(height: AppSpacing.formGap),
@@ -78,6 +142,8 @@ class _LoginScreenState extends State<LoginScreen> {
                     controller: _passwordController,
                     hintText: 'Enter password',
                     obscureText: _obscurePassword,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => _signIn(),
                     suffixIcon: IconButton(
                       tooltip:
                           _obscurePassword ? 'Show password' : 'Hide password',
@@ -88,16 +154,36 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ),
                 ),
+                if (_errorMessage != null) ...[
+                  const SizedBox(height: 12),
+                  NtTintCard(
+                    color: AppColors.samBg,
+                    padding: const EdgeInsets.all(12),
+                    child: Text(
+                      _errorMessage!,
+                      style: AppTypography.captionBold
+                          .copyWith(color: AppColors.samText),
+                    ),
+                  ),
+                ],
+                if (_slowWakeHint) ...[
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Waking up server (free tier may take up to 60 seconds)…',
+                    style: AppTypography.caption,
+                  ),
+                ],
                 const SizedBox(height: AppSpacing.formGap),
                 NtPrimaryButton(
-                  label: 'Sign in',
-                  onPressed: () => context.go('/home'),
+                  label: _submitting ? 'Signing in…' : 'Sign in',
+                  onPressed: _submitting ? null : _signIn,
                 ),
                 const SizedBox(height: AppSpacing.formGap),
-                const NtNoticeCard(
-                  eyebrow: 'DESIGNED FOR FIELD WORK',
-                  message:
-                      'After your first sign-in, you can save screenings offline on this device.',
+                NtNoticeCard(
+                  eyebrow: isConfigured ? 'CLOUD SYNC ENABLED' : 'LOCAL MODE',
+                  message: isConfigured
+                      ? 'Authenticates securely with $host. After your first sign-in, screenings save offline and sync to PostgreSQL.'
+                      : 'No server URL configured in this build — continuing stays strictly on this device.',
                 ),
               ],
             ),
