@@ -407,4 +407,80 @@ void main() {
     expect(kpi.pendingFollowUps, 1);
     expect(kpi.recentChild?.id, cNormal.id);
   });
+
+  test('SyncEngine always uploads CHILD before SCREENING before FOLLOW_UP_OUTCOME even with scrambled timestamps',
+      () async {
+    final (db, _) = await _createMemoryDb();
+    addTearDown(db.close);
+
+    final base = DateTime.utc(2026, 12, 31, 10, 0);
+    // Intentionally insert FOLLOW_UP_OUTCOME oldest, SCREENING middle, CHILD newest.
+    await db.syncAndAuditDao.enqueueSync(
+      SyncQueueCompanion.insert(
+        id: 'ord-fu',
+        clientMutationId: 'mut-fu',
+        deviceId: 'DEV',
+        entityType: 'FOLLOW_UP_OUTCOME',
+        entityId: 'fu-1',
+        operationType: 'UPDATE',
+        payloadJson: '{}',
+        idempotencyKey: 'idem-fu',
+        syncState: SyncQueueState.pending.code,
+        createdAt: base,
+        updatedAt: base,
+      ),
+    );
+    await db.syncAndAuditDao.enqueueSync(
+      SyncQueueCompanion.insert(
+        id: 'ord-scr',
+        clientMutationId: 'mut-scr',
+        deviceId: 'DEV',
+        entityType: 'SCREENING',
+        entityId: 'scr-1',
+        operationType: 'CREATE',
+        payloadJson: '{}',
+        idempotencyKey: 'idem-scr',
+        syncState: SyncQueueState.pending.code,
+        createdAt: base.add(const Duration(seconds: 5)),
+        updatedAt: base,
+      ),
+    );
+    await db.syncAndAuditDao.enqueueSync(
+      SyncQueueCompanion.insert(
+        id: 'ord-ch',
+        clientMutationId: 'mut-ch',
+        deviceId: 'DEV',
+        entityType: 'CHILD',
+        entityId: 'ch-1',
+        operationType: 'CREATE',
+        payloadJson: '{}',
+        idempotencyKey: 'idem-ch',
+        syncState: SyncQueueState.pending.code,
+        createdAt: base.add(const Duration(seconds: 10)),
+        updatedAt: base,
+      ),
+    );
+
+    final seenOrder = <String>[];
+    final remote = _FakeSyncRemoteClient(
+      onPush: (batch) {
+        for (final item in batch) {
+          seenOrder.add(item.entityType);
+        }
+        return [
+          for (final item in batch)
+            SyncPushItemResult(
+              idempotencyKey: item.idempotencyKey,
+              outcome: RemotePushOutcome.synced,
+            ),
+        ];
+      },
+    );
+
+    final engine = SyncEngine(db: db, remote: remote, batchSize: 1);
+    await engine.runSync();
+    await engine.runSync();
+    await engine.runSync();
+    expect(seenOrder, ['CHILD', 'SCREENING', 'FOLLOW_UP_OUTCOME']);
+  });
 }

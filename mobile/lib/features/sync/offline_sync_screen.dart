@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
 import '../../app/theme/app_typography.dart';
+import '../../core/sync/auto_sync_coordinator.dart';
 import '../../core/utils/date_age_utils.dart';
 import '../../core/widgets/nt_buttons.dart';
 import '../../core/widgets/nt_cards.dart';
@@ -162,6 +163,9 @@ class _OfflineSyncScreenState extends ConsumerState<OfflineSyncScreen> {
     final serverHost =
         baseUrl.isEmpty ? null : Uri.tryParse(baseUrl)?.host;
 
+    final autoSync = ref.watch(autoSyncStateProvider);
+    final busy = _syncing || autoSync.isRunning;
+
     return Scaffold(
       appBar: NtBackAppBar(
         title: 'Offline & sync',
@@ -267,6 +271,24 @@ class _OfflineSyncScreenState extends ConsumerState<OfflineSyncScreen> {
                         ),
                       ),
                     ],
+                    if (autoSync.statusText != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        autoSync.statusText!,
+                        style: AppTypography.captionBold.copyWith(
+                          color: autoSync.lastErrorCode != null
+                              ? AppColors.samText
+                              : AppColors.primary,
+                        ),
+                      ),
+                    ],
+                    if (autoSync.isRunning || _syncing) ...[
+                      const SizedBox(height: 8),
+                      const LinearProgressIndicator(
+                        color: AppColors.primary,
+                        backgroundColor: AppColors.surfaceMuted,
+                      ),
+                    ],
                     if (_progressLabel != null) ...[
                       const SizedBox(height: 6),
                       Text(
@@ -281,20 +303,27 @@ class _OfflineSyncScreenState extends ConsumerState<OfflineSyncScreen> {
               ),
               const SizedBox(height: 14),
               NtPrimaryButton(
-                label: _syncing ? 'Syncing…' : 'Retry sync',
-                onPressed: _syncing ? null : () => _syncNow(),
+                label: busy ? 'Syncing automatically…' : 'Sync now',
+                onPressed: busy
+                    ? null
+                    : () => ref
+                        .read(autoSyncCoordinatorProvider)
+                        .runIfReady(forceRetryFailed: true),
               ),
               const SizedBox(height: 8),
               NtSecondaryButton(
                 label: 'Back up all existing records to cloud',
-                onPressed: _syncing
-                    ? null
-                    : () => _syncNow(backfillFirst: true),
+                onPressed: busy ? null : () => _syncNow(backfillFirst: true),
               ),
               const SizedBox(height: 8),
               NtOutlinedButton(
                 label: 'Restore from cloud database',
-                onPressed: _syncing ? null : _restoreFromCloud,
+                onPressed: busy ? null : _restoreFromCloud,
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Auto-sync is enabled: records upload automatically whenever you are online — no need to tap repeatedly.',
+                style: AppTypography.caption,
               ),
               const SizedBox(height: 18),
               const Text(

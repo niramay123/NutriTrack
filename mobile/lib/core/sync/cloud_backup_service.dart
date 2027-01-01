@@ -248,11 +248,11 @@ class CloudBackupService {
     return queued;
   }
 
-  /// Loops [SyncEngine.runSync] in small Render-friendly batches of 15 until all
+  /// Loops [SyncEngine.runSync] in small Render-friendly batches of 25 until all
   /// pending items are uploaded (or a failure/auth expiry stops the run).
   Future<SyncRunResult> syncAllToCloud({
     void Function(int syncedSoFar, int remaining)? onProgress,
-    int batchSize = 15,
+    int batchSize = 25,
   }) async {
     final engine = SyncEngine(db: db, remote: remote, batchSize: batchSize);
     var totalSynced = 0;

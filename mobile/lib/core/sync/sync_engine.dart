@@ -198,11 +198,31 @@ class SyncEngine {
           ..orderBy([(q) => OrderingTerm.asc(q.createdAt)]))
         .get();
 
-    final eligible = candidates.where((item) {
+    int entityRank(String t) => switch (t) {
+          'CHILD' => 0,
+          'SCREENING' => 1,
+          'FOLLOW_UP_OUTCOME' => 2,
+          _ => 3,
+        };
+    int opRank(String op) => switch (op) {
+          'CREATE' => 0,
+          'UPDATE' => 1,
+          _ => 2,
+        };
+
+    final eligibleList = candidates.where((item) {
       if (item.syncState == SyncQueueState.pending.code) return true;
       if (forceRetryFailed) return true;
       return item.nextRetryAt == null || !item.nextRetryAt!.isAfter(now);
-    }).take(batchSize).toList();
+    }).toList()
+      ..sort((a, b) {
+        final er = entityRank(a.entityType).compareTo(entityRank(b.entityType));
+        if (er != 0) return er;
+        final or = opRank(a.operationType).compareTo(opRank(b.operationType));
+        if (or != 0) return or;
+        return a.createdAt.compareTo(b.createdAt);
+      });
+    final eligible = eligibleList.take(batchSize).toList();
 
     var pushedSynced = 0;
     var failed = 0;
