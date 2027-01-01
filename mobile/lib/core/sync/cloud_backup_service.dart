@@ -89,7 +89,8 @@ class CloudBackupService {
       if (syncedEntityKeys.contains(entityKey)) return;
       final json = jsonEncode(payload);
 
-      // Upgrade any legacy minimal-payload item already waiting in sync_queue.
+      // Upgrade any legacy minimal-payload item already waiting in sync_queue
+      // AND enforce strict FK ordering (CHILD -> SCREENING -> FOLLOW_UP_OUTCOME).
       final existing = unsyncedByEntity[entityKey];
       if (existing != null) {
         await (db.update(db.syncQueue)..where((q) => q.id.equals(existing.id)))
@@ -100,6 +101,7 @@ class CloudBackupService {
             nextRetryAt: const Value(null),
             lastErrorCode: const Value(null),
             lastErrorSummary: const Value(null),
+            createdAt: Value(createdAt),
             updatedAt: Value(now),
           ),
         );
@@ -246,11 +248,11 @@ class CloudBackupService {
     return queued;
   }
 
-  /// Loops [SyncEngine.runSync] in batches of 100 until all pending items are
-  /// uploaded (or a failure/auth expiry stops the run).
+  /// Loops [SyncEngine.runSync] in small Render-friendly batches of 15 until all
+  /// pending items are uploaded (or a failure/auth expiry stops the run).
   Future<SyncRunResult> syncAllToCloud({
     void Function(int syncedSoFar, int remaining)? onProgress,
-    int batchSize = 100,
+    int batchSize = 15,
   }) async {
     final engine = SyncEngine(db: db, remote: remote, batchSize: batchSize);
     var totalSynced = 0;
@@ -259,7 +261,7 @@ class CloudBackupService {
     var pulledCount = 0;
     var authExpired = false;
 
-    for (var round = 0; round < 200; round++) {
+    for (var round = 0; round < 500; round++) {
       final before = await engine.getStatusSnapshot();
       if (before.waitingCount == 0 && round > 0) break;
       final res = await engine.runSync(forceRetryFailed: true);

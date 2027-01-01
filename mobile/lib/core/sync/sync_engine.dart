@@ -73,6 +73,11 @@ class SyncStatusSnapshot {
     required this.syncedCount,
     required this.lastSuccessfulSyncAt,
     required this.items,
+    this.waitingChildrenCount = 0,
+    this.waitingScreeningsCount = 0,
+    this.waitingOutcomesCount = 0,
+    this.topFailureCode,
+    this.topFailureSummary,
   });
 
   final int pendingCount;
@@ -81,6 +86,11 @@ class SyncStatusSnapshot {
   final int syncedCount;
   final DateTime? lastSuccessfulSyncAt;
   final List<SyncQueueData> items;
+  final int waitingChildrenCount;
+  final int waitingScreeningsCount;
+  final int waitingOutcomesCount;
+  final String? topFailureCode;
+  final String? topFailureSummary;
 
   int get waitingCount => pendingCount + failedCount;
 }
@@ -130,6 +140,25 @@ class SyncEngine {
           ..where((m) => m.key.equals(_kLastSyncKey)))
         .getSingleOrNull();
 
+    final unsynced = all
+        .where((i) => i.syncState != SyncQueueState.synced.code)
+        .toList();
+    int stateRank(String s) => switch (s) {
+          'CONFLICT' => 0,
+          'FAILED' => 1,
+          'SYNCING' => 2,
+          _ => 3,
+        };
+    unsynced.sort((a, b) {
+      final rc = stateRank(a.syncState).compareTo(stateRank(b.syncState));
+      if (rc != 0) return rc;
+      return b.createdAt.compareTo(a.createdAt);
+    });
+    final firstFailed = unsynced.cast<SyncQueueData?>().firstWhere(
+          (i) => i!.syncState == SyncQueueState.failed.code,
+          orElse: () => null,
+        );
+
     return SyncStatusSnapshot(
       pendingCount: all
           .where((i) =>
@@ -144,9 +173,15 @@ class SyncEngine {
           all.where((i) => i.syncState == SyncQueueState.synced.code).length,
       lastSuccessfulSyncAt:
           lastSyncRow == null ? null : DateTime.tryParse(lastSyncRow.value),
-      items: all
-          .where((i) => i.syncState != SyncQueueState.synced.code)
-          .toList(),
+      items: unsynced,
+      waitingChildrenCount:
+          unsynced.where((i) => i.entityType == 'CHILD').length,
+      waitingScreeningsCount:
+          unsynced.where((i) => i.entityType == 'SCREENING').length,
+      waitingOutcomesCount:
+          unsynced.where((i) => i.entityType == 'FOLLOW_UP_OUTCOME').length,
+      topFailureCode: firstFailed?.lastErrorCode,
+      topFailureSummary: firstFailed?.lastErrorSummary,
     );
   }
 

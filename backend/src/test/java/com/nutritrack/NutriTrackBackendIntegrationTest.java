@@ -360,6 +360,53 @@ class NutriTrackBackendIntegrationTest {
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.counts.locations").value(org.hamcrest.Matchers.greaterThanOrEqualTo(140)));
+
+        // Verify exact mobile CloudBackupService payload format (aliases, nulls, EXCEL_IMPORT, awc-003)
+        String bkChildId = UUID.randomUUID().toString();
+        String bkScrId = UUID.randomUUID().toString();
+        String bkFuId = UUID.randomUUID().toString();
+        String bkPayload = """
+                {
+                  "items": [
+                    {
+                      "idempotencyKey": "backfill-child-%s",
+                      "deviceId": "BK-DEV",
+                      "entityType": "CHILD",
+                      "entityId": "%s",
+                      "operationType": "CREATE",
+                      "payloadJson": "{\\"id\\":\\"%s\\",\\"permanentChildId\\":\\"NT-BK01-0001\\",\\"displayName\\":\\"Exact Backfill Child\\",\\"dob\\":\\"2023-02-14\\",\\"dobIsEstimated\\":false,\\"gender\\":\\"FEMALE\\",\\"guardianName\\":null,\\"guardianRelation\\":null,\\"guardianContact\\":null,\\"currentAwcId\\":\\"awc-003\\",\\"awcName\\":\\"Dhanpur No. 1\\",\\"registrationDate\\":\\"2026-05-10\\",\\"registrationSource\\":\\"EXCEL_IMPORT\\",\\"isArchived\\":false,\\"archiveReason\\":null,\\"aliases\\":[\\"Exact Backfill Child\\",\\"Exakt Backfill Child\\"]}"
+                    },
+                    {
+                      "idempotencyKey": "backfill-scr-%s",
+                      "deviceId": "BK-DEV",
+                      "entityType": "SCREENING",
+                      "entityId": "%s",
+                      "operationType": "CREATE",
+                      "payloadJson": "{\\"id\\":\\"%s\\",\\"childId\\":\\"%s\\",\\"awcId\\":\\"awc-003\\",\\"awcName\\":\\"Dhanpur No. 1\\",\\"cycleId\\":\\"cyc-2026-27-v1\\",\\"screeningYear\\":\\"2026-27\\",\\"visitType\\":\\"VISIT_1\\",\\"screeningDate\\":\\"2026-05-10\\",\\"screeningDatePrecision\\":\\"DAY\\",\\"screeningMonthLabel\\":null,\\"reportedAgeRaw\\":null,\\"heightCm\\":80.5,\\"weightKg\\":9.1,\\"muacCm\\":11.8,\\"headCircumferenceCm\\":null,\\"sdScoreRaw\\":\\"<-3\\",\\"bilateralPittingOedema\\":\\"UNKNOWN\\",\\"classification\\":\\"SAM\\",\\"immunizationStatus\\":\\"UNKNOWN\\",\\"defectsAtBirthCode\\":null,\\"deficienciesCode\\":null,\\"diseasesCode\\":null,\\"developmentalDelaysCode\\":null,\\"otherObservations\\":null,\\"remarks\\":null,\\"sourceType\\":\\"EXCEL_IMPORT\\",\\"isSuperseded\\":false,\\"supersedesRecordId\\":null,\\"correctionReason\\":null}"
+                    },
+                    {
+                      "idempotencyKey": "backfill-fu-%s",
+                      "deviceId": "BK-DEV",
+                      "entityType": "FOLLOW_UP_OUTCOME",
+                      "entityId": "%s",
+                      "operationType": "UPDATE",
+                      "payloadJson": "{\\"id\\":\\"%s\\",\\"childId\\":\\"%s\\",\\"awcId\\":\\"awc-003\\",\\"awcName\\":\\"Dhanpur No. 1\\",\\"cycleId\\":\\"cyc-2026-27-v1\\",\\"outcome\\":\\"COMPLETED\\",\\"screeningRecordId\\":\\"%s\\",\\"outcomeDate\\":\\"2026-05-10\\",\\"notes\\":null}"
+                    }
+                  ]
+                }
+                """.formatted(
+                bkChildId, bkChildId, bkChildId,
+                bkScrId, bkScrId, bkScrId, bkChildId,
+                bkFuId, bkFuId, bkFuId, bkChildId, bkScrId
+        );
+        mockMvc.perform(post("/api/v1/sync/push")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(bkPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[0].outcome").value("SYNCED"))
+                .andExpect(jsonPath("$.results[1].outcome").value("SYNCED"))
+                .andExpect(jsonPath("$.results[2].outcome").value("SYNCED"));
     }
 
     @Test

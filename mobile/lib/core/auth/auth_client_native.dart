@@ -34,7 +34,7 @@ class AuthClient {
   AuthClient({
     required this.baseUrl,
     required this.secureStore,
-    this.timeout = const Duration(seconds: 75),
+    this.timeout = const Duration(seconds: 120),
   }) {
     if (baseUrl.isNotEmpty) {
       final uri = Uri.parse(baseUrl);

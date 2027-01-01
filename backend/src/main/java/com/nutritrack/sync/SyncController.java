@@ -24,6 +24,8 @@ import com.nutritrack.screening.TreatmentRecord;
 import com.nutritrack.screening.TreatmentRecordRepository;
 import com.nutritrack.shared.ApiException;
 import com.nutritrack.shared.TextNormaliser;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -39,6 +41,8 @@ import java.util.*;
 @RestController
 @RequestMapping("/api/v1/sync")
 public class SyncController {
+
+    private static final Logger log = LoggerFactory.getLogger(SyncController.class);
 
     public record PushMutationItem(
             String idempotencyKey,
@@ -146,9 +150,18 @@ public class SyncController {
                 String outcome = ex.getStatus().value() == 409 ? "CONFLICT" : "REJECTED";
                 results.add(new PushItemResult(item.idempotencyKey(), outcome, ex.getCode(), ex.getMessage()));
             } catch (Exception ex) {
+                Throwable root = ex;
+                while (root.getCause() != null && root.getCause() != root) {
+                    root = root.getCause();
+                }
+                String safeType = root.getClass().getSimpleName();
+                log.warn("Sync push failed entityType={} op={} type={} root={}",
+                        item.entityType(), item.operationType(),
+                        ex.getClass().getSimpleName(), safeType);
                 results.add(new PushItemResult(
-                        item.idempotencyKey(), "REJECTED", "INVALID_PAYLOAD",
-                        "Unable to apply mutation safely."
+                        item.idempotencyKey(), "REJECTED",
+                        "ERR_" + safeType,
+                        "Unable to apply " + item.entityType() + " (" + safeType + ")."
                 ));
             }
         }

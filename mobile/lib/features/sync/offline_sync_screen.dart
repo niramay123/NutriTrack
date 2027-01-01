@@ -241,6 +241,32 @@ class _OfflineSyncScreenState extends ConsumerState<OfflineSyncScreen> {
                         color: isOnline ? AppColors.primary : AppColors.mamText,
                       ),
                     ),
+                    if (snap.waitingCount > 0) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        '${snap.waitingChildrenCount} children · ${snap.waitingScreeningsCount} screenings · ${snap.waitingOutcomesCount} follow-up outcomes',
+                        style: AppTypography.caption,
+                      ),
+                    ],
+                    if (snap.failedCount > 0 &&
+                        (snap.topFailureSummary != null ||
+                            snap.topFailureCode != null)) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: AppColors.samBg,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          'Last error (${snap.topFailureCode ?? "ERROR"}): ${snap.topFailureSummary ?? "Unknown error"}',
+                          style: AppTypography.captionBold.copyWith(
+                            color: AppColors.samText,
+                          ),
+                        ),
+                      ),
+                    ],
                     if (_progressLabel != null) ...[
                       const SizedBox(height: 6),
                       Text(

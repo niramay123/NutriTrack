@@ -18,7 +18,7 @@ class HttpSyncRemoteClient implements SyncRemoteClient {
     required this.baseUrl,
     required this.secureStore,
     this.authClient,
-    this.timeout = const Duration(seconds: 75),
+    this.timeout = const Duration(seconds: 120),
   }) {
     final uri = Uri.parse(baseUrl);
     final isLocal = uri.host == 'localhost' ||
